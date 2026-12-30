@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Himpunan Novel</title>
-  <!-- Versi 2.0.3: Nombor bab sahaja -->
+  <!-- Versi 2.1: Statistik dan maklum balas pembaca -->
   <meta name="theme-color" content="#102018">
   <style>
     :root{
@@ -124,6 +124,19 @@
     .chapter-index-nav button{padding:.55rem .8rem}
     @media(max-width:560px){.chapter-index-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.chapter-index-filters{grid-template-columns:1fr}}
     
+    .feedback-panel{margin-top:1.25rem}
+    .feedback-panel h2{font:700 1.5rem Georgia,serif;margin:.2rem 0 .8rem}
+    .feedback-panel h3{font:700 1.15rem Georgia,serif;margin:1.2rem 0 .5rem}
+    .feedback-panel textarea{resize:vertical}
+    .feedback-list{display:grid;gap:.75rem;margin-top:.8rem}
+    .feedback-item{padding:1rem;background:var(--bg-soft);border:1px solid var(--line);border-radius:16px}
+    .feedback-meta{display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+    .feedback-message{white-space:pre-wrap;overflow-wrap:anywhere;margin:.6rem 0}
+    .feedback-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:.75rem;margin-top:.8rem}
+    .visit-bars{display:grid;gap:.55rem}
+    .visit-row{display:grid;grid-template-columns:46px 1fr 40px;align-items:center;gap:.6rem}
+    .visit-track{background:var(--bg-soft);border-radius:6px;overflow:hidden;height:14px}
+    .visit-fill{height:100%;background:var(--accent);border-radius:6px}
     .reader-shell{max-width:840px;margin:0 auto}
     .reader-top{display:flex;gap:.65rem;flex-wrap:wrap;justify-content:space-between;align-items:center;margin-bottom:1rem}
     .reader-tools{display:flex;gap:.55rem;flex-wrap:wrap}
@@ -190,7 +203,7 @@
   </header>
 
   <main class="wrap" id="main"></main>
-  <footer class="wrap">© Himpunan Novel · Pencoret Rimba</footer>
+  <footer class="wrap">© Himpunan Novel · Pencoret Rimba<div class="small">Pelayar dikenal pasti secara rawak untuk anggaran kunjungan dan had komen.</div></footer>
 
   <script type="module">
     import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
@@ -260,6 +273,7 @@
 
     async function home(){
       clear();
+      recordVisit();
       const novels=await fetchPublishedNovels();
       const {count: chapterCount, error: countError}=await db.from('chapters').select('id, novels!inner(id)',{count:'exact',head:true}).eq('is_published',true).eq('novels.is_published',true);
       const totalChapters=countError ? null : (chapterCount ?? 0);
@@ -410,7 +424,8 @@
             h('div',{class:'panel'},[
               h('strong',{text:'Daftar bab'}),
               buildChapterIndex(n,chapters,prog)
-            ])
+            ]),
+            feedbackPanel(n)
           ])
         ])
       ]);
@@ -499,6 +514,7 @@
     async function read(n,chapters,index){
       const basic=chapters[index];
       const ch=await exec(db.from('chapters').select('*').eq('id',basic.id).eq('is_published',true).single());
+      recordVisit(ch.id);
       setProgress(n.id,{chapterId:ch.id,chapterNumber:ch.chapter_number,updatedAt:new Date().toISOString()});
       clear();
 
@@ -524,10 +540,129 @@
         h('div',{class:'actions',style:'margin-top:1rem'},[
           index>0 ? h('button',{text:'Bab sebelumnya',onclick:()=>run(()=>read(n,chapters,index-1))}) : null,
           index+1<chapters.length ? h('button',{class:'primary',text:'Bab seterusnya',onclick:()=>run(()=>read(n,chapters,index+1))}) : null
-        ])
+        ]),
+        feedbackPanel(n,ch)
       );
       main.append(section);
       window.scrollTo({top:0,behavior:'smooth'});
+    }
+
+    // A random browser identifier, not an account or IP address.
+    let visitorId=null;
+    function getVisitorId(){
+      if(visitorId)return visitorId;
+      try{
+        const saved=localStorage.getItem('hn-visitor-id');
+        if(saved && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(saved))return visitorId=saved;
+        visitorId=crypto.randomUUID();localStorage.setItem('hn-visitor-id',visitorId);return visitorId;
+      }catch{return null}
+    }
+    async function recordVisit(chapterId=null){
+      try{
+        const id=getVisitorId();
+        if(!id)return;
+        await exec(db.rpc('hn_record_visit',{p_browser:id,p_chapter:chapterId===null?null:String(chapterId)}));
+      }catch{} // Analytics must never block a reader.
+    }
+    const formatCount=n=>Number(n||0).toLocaleString('ms-MY');
+    const feedbackDate=d=>new Date(d).toLocaleString('ms-MY',{timeZone:'Asia/Kuala_Lumpur',dateStyle:'medium',timeStyle:'short'});
+    function feedbackPanel(n,ch=null){
+      const context={p_novel:String(n.id),p_chapter:ch?String(ch.id):null};
+      const name=h('input',{placeholder:'Nama samaran (pilihan)',maxlength:60,'aria-label':'Nama samaran'});
+      const message=h('textarea',{placeholder:'Apa pendapat awak tentang '+(ch?'bab ini?':'novel ini?'),maxlength:1500,minlength:3,required:true,'aria-label':'Komen pembaca',style:'min-height:7rem'});
+      const counter=h('div',{class:'small muted',text:'0 / 1500'});
+      message.addEventListener('input',()=>counter.textContent=message.value.length+' / 1500');
+      const status=h('p',{class:'small muted',role:'status','aria-live':'polite'});
+      const list=h('div',{class:'feedback-list'},[h('p',{class:'muted small',text:'Memuat komen…'})]);
+      const submit=h('button',{class:'primary',type:'submit',text:'Hantar komen'});
+      const form=h('form',{},[h('label',{},['Nama samaran',name]),h('label',{},['Komen',message]),counter,submit,status]);
+      form.addEventListener('submit',async e=>{
+        e.preventDefault();
+        const id=getVisitorId();
+        if(!id){status.textContent='Benarkan simpanan pelayar untuk menghantar komen.';return;}
+        if(message.value.trim().length<3){status.textContent='Tulis sekurang-kurangnya 3 aksara.';return;}
+        submit.disabled=true;status.textContent='Menghantar…';
+        try{
+          await exec(db.rpc('hn_submit_feedback',{...context,p_browser:id,p_name:name.value.trim(),p_message:message.value.trim()}));
+          message.value='';counter.textContent='0 / 1500';
+          status.textContent='Terima kasih! Komen awak telah dihantar untuk semakan penulis.';
+        }catch(err){status.textContent='Komen tidak berjaya dihantar. '+(err?.message||'Cuba semula.');}
+        finally{submit.disabled=false;}
+      });
+      (async()=>{
+        try{
+          const rows=await exec(db.rpc('hn_public_feedback',context));
+          list.replaceChildren(...(rows.length?rows.map(item=>h('article',{class:'feedback-item'},[
+            h('div',{class:'feedback-meta'},[h('strong',{text:item.display_name}),h('span',{class:'small muted',text:feedbackDate(item.created_at)})]),
+            h('p',{class:'feedback-message',text:item.message})
+          ])):[h('p',{class:'muted small',text:'Belum ada komen yang diterbitkan. Jadilah pembaca pertama yang memberi maklum balas.'})]));
+        }catch{list.replaceChildren(h('p',{class:'muted small',text:'Ruangan komen belum tersedia.'}));submit.disabled=true;status.textContent='Cuba lagi kemudian.';}
+      })();
+      return h('section',{class:'panel feedback-panel'},[
+        h('h2',{text:ch?'Komen Bab '+ch.chapter_number:'Maklum balas novel'}),
+        h('p',{class:'small muted',text:'Kongsi pendapat atau cadangan. Komen hanya dipaparkan selepas diluluskan penulis. Jangan masukkan maklumat peribadi.'}),
+        form,h('h3',{text:'Komen pembaca'}),list
+      ]);
+    }
+    function analyticsPanel(){
+      const target=h('div',{},[h('p',{class:'muted small',text:'Memuat statistik…'})]);
+      const refresh=h('button',{text:'Muat semula',onclick:()=>refreshStats()});
+      async function refreshStats(){
+        refresh.disabled=true;
+        try{
+          const stats=await exec(db.rpc('hn_admin_stats'));
+          const max=Math.max(1,...stats.daily.map(day=>Number(day.count)));
+          target.replaceChildren(
+            h('div',{class:'feedback-stats'},[
+              ['Pengunjung unik (pelayar)',stats.unique_total],['Pengunjung hari ini',stats.today],['Pengunjung 7 hari',stats.week],['Bacaan bab',stats.reads_total],['Komen menunggu semakan',stats.pending]
+            ].map(([label,value])=>h('div',{class:'stat'},[h('b',{text:formatCount(value)}),h('span',{text:label})]))),
+            h('h3',{text:'Kunjungan 7 hari terakhir'}),
+            h('div',{class:'visit-bars'},stats.daily.map(day=>h('div',{class:'visit-row'},[
+              h('span',{class:'small',text:day.day.slice(8)+'/'+day.day.slice(5,7)}),
+              h('div',{class:'visit-track'},[h('div',{class:'visit-fill',style:'width:'+Math.round(Number(day.count)/max*100)+'%'})]),
+              h('strong',{text:formatCount(day.count)})
+            ]))),
+            h('p',{class:'small muted',text:'Pengunjung ialah anggaran pelayar unik, bukan bilangan individu. Bacaan bab dikira sekali bagi setiap pelayar, bab dan hari. Kunjungan semasa log masuk sebagai pentadbir tidak dikira. Rekod bermula selepas fungsi diaktifkan.'})
+          );
+        }catch{target.replaceChildren(h('p',{class:'notice',text:'Statistik belum tersedia. Aktifkan kemas kini SQL di Supabase dahulu, atau cuba muat semula.'}));}
+        finally{refresh.disabled=false;}
+      }
+      refreshStats();
+      return h('section',{class:'panel feedback-panel'},[h('div',{class:'admin-head'},[h('h2',{text:'Statistik kunjungan'}),refresh]),target]);
+    }
+    function moderationPanel(){
+      const list=h('div',{class:'feedback-list'});
+      const filter=h('select',{'aria-label':'Status komen'},[
+        h('option',{value:'pending',text:'Menunggu semakan'}),h('option',{value:'approved',text:'Diluluskan'}),h('option',{value:'hidden',text:'Disembunyikan'}),h('option',{value:'all',text:'Semua komen'})
+      ]);
+      const pager=h('div',{class:'actions'});let offset=0;
+      const stateLabel=h('p',{class:'small muted',role:'status'});
+      async function loadComments(){
+        list.replaceChildren(h('p',{class:'muted small',text:'Memuat komen…'}));pager.replaceChildren();
+        try{
+          const rows=await exec(db.rpc('hn_admin_feedback',{p_status:filter.value,p_offset:offset}));
+          list.replaceChildren(...(rows.length?rows.map(item=>{
+            const buttons=[];
+            async function moderate(status){
+              buttons.forEach(b=>b.disabled=true);
+              try{await exec(db.rpc('hn_moderate_feedback',{p_id:item.id,p_status:status}));stateLabel.textContent='Status komen dikemas kini.';await loadComments();}
+              catch{stateLabel.textContent='Status tidak berjaya dikemas kini.';buttons.forEach(b=>b.disabled=false);}
+            }
+            if(item.status!=='approved')buttons.push(h('button',{class:'primary',text:'Luluskan',onclick:()=>moderate('approved')}));
+            if(item.status!=='hidden')buttons.push(h('button',{text:'Sembunyikan',onclick:()=>moderate('hidden')}));
+            return h('article',{class:'feedback-item'},[
+              h('div',{class:'feedback-meta'},[h('strong',{text:item.display_name}),h('span',{class:'small muted',text:feedbackDate(item.created_at)})]),
+              h('p',{class:'small muted',text:item.novel_title+(item.chapter_number?' · Bab '+item.chapter_number:' · Komen novel')+' · '+({pending:'Menunggu',approved:'Diluluskan',hidden:'Disembunyikan'}[item.status]||item.status)}),
+              h('p',{class:'feedback-message',text:item.message}),h('div',{class:'actions'},buttons)
+            ]);
+          }):[h('p',{class:'muted small',text:'Tiada komen dalam kategori ini.'})]));
+          if(offset>0)pager.append(h('button',{text:'← Sebelumnya',onclick:()=>{offset=Math.max(0,offset-25);loadComments();}}));
+          if(rows.length===25)pager.append(h('button',{text:'Seterusnya →',onclick:()=>{offset+=25;loadComments();}}));
+        }catch{list.replaceChildren(h('p',{class:'notice',text:'Maklum balas belum tersedia. Aktifkan kemas kini SQL di Supabase dahulu.'}));}
+      }
+      filter.addEventListener('change',()=>{offset=0;loadComments()});
+      loadComments();
+      return h('section',{class:'panel feedback-panel'},[h('h2',{text:'Maklum balas pembaca'}),filter,stateLabel,list,pager]);
     }
 
     async function shareNovel(n,label){
@@ -604,7 +739,9 @@
           h('div',{class:'stat'},[h('b',{text:String(published)}),h('span',{text:'Novel diterbitkan'})]),
           h('div',{class:'stat'},[h('b',{text:String(chapters.filter(c=>c.is_published).length)}),h('span',{text:'Bab diterbitkan'})])
         ]),
-        h('div',{class:'admin-grid'},novels.length ? novels.map(n=>adminNovelCard(n,chapters.filter(c=>c.novel_id===n.id))) : [h('div',{class:'empty',text:'Belum ada novel. Tekan “+ Novel baharu” untuk bermula.'})])
+        h('div',{class:'admin-grid'},novels.length ? novels.map(n=>adminNovelCard(n,chapters.filter(c=>c.novel_id===n.id))) : [h('div',{class:'empty',text:'Belum ada novel. Tekan “+ Novel baharu” untuk bermula.'})]),
+        analyticsPanel(),
+        moderationPanel()
       ]);
       main.append(section);
       window.scrollTo({top:0,behavior:'smooth'});
