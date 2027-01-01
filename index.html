@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Himpunan Novel</title>
-  <!-- Versi 2.1: Statistik dan maklum balas pembaca -->
+  <!-- Versi 2.1.1: Nombor bab baharu automatik -->
   <meta name="theme-color" content="#102018">
   <style>
     :root{
@@ -869,7 +869,7 @@
             h('h1',{text:n.title}),
             h('p',{class:'muted',text:'Tambah, sunting atau padam bab bagi novel ini.'})
           ]),
-          h('button',{class:'primary',text:'+ Bab baharu',onclick:()=>editChapter(n,{})})
+          h('button',{class:'primary',text:'+ Bab baharu',onclick:()=>run(()=>addChapter(n))})
         ]),
         h('div',{class:'admin-grid'}, chapters.length ? chapters.map(c=>h('article',{class:'admin-card'},[
           h('span',{class:'pill',text:c.is_published?'Diterbitkan':'Draf'}),
@@ -892,6 +892,15 @@
       await manageChapters(n);
     }
 
+    async function addChapter(n){
+      // Query the highest chapter number, including drafts, for this novel.
+      // The one-row limit works even when a novel exceeds 1,000 chapters.
+      const latest=await exec(db.from('chapters').select('chapter_number')
+        .eq('novel_id',n.id).order('chapter_number',{ascending:false}).limit(1));
+      const nextNumber=latest.length ? Number(latest[0].chapter_number)+1 : 1;
+      editChapter(n,{chapter_number:nextNumber});
+    }
+
     function editChapter(n,c){
       clear();
       const isNew=!c.id;
@@ -908,7 +917,11 @@
       content.input.style.minHeight='22rem';
       const publish=field('Terbitkan bab',c.is_published||false,'checkbox');
       const autosaveKey=isNew?'hn-draft-new-chapter-'+n.id:'hn-draft-edit-chapter-'+c.id;
-      const clearDraft=bindAutosave(autosaveKey,[['num',num.input],['content',content.input],['publish',publish.input]]);
+      // New chapters always use the current next number, while retaining any
+      // unsaved writing. Existing chapters keep their normal draft behavior.
+      const draftControls=[['content',content.input],['publish',publish.input]];
+      if(!isNew)draftControls.unshift(['num',num.input]);
+      const clearDraft=bindAutosave(autosaveKey,draftControls);
 
       form.append(num.label,content.label,publish.label,h('div',{class:'actions'},[
         h('button',{class:'primary',text:'Simpan bab',onclick:async()=>{
