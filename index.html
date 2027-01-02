@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Himpunan Novel</title>
-  <!-- Versi 2.1.1: Nombor bab baharu automatik -->
+  <!-- Versi 2.1.2: Bab terkini di atas dalam panel penulis -->
   <meta name="theme-color" content="#102018">
   <style>
     :root{
@@ -860,7 +860,7 @@
 
     async function manageChapters(n){
       clear();
-      const chapters=await exec(db.from('chapters').select('*').eq('novel_id',n.id).order('chapter_number'));
+      const chapters=await exec(db.from('chapters').select('*').eq('novel_id',n.id).order('chapter_number',{ascending:false}));
       const section=h('section',{class:'section'},[
         h('div',{class:'actions'},[h('button',{text:'← Kembali ke panel',onclick:()=>run(admin)})]),
         h('div',{class:'admin-head'},[
